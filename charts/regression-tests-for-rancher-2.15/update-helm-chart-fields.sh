@@ -3,15 +3,20 @@
 set -euo pipefail
 
 # variables for updating helm chart fields
+net_prov='123'
+netp_gw='10.1.2.3'
+net_bare='456'
+net_3rd='789'
+
 declare -A pairs=(
     ['<cc-id>']='<cc-id>'
     ['<cc-id-ntp-url>']='<cc-id-ntp-url>'
     ['<cc-id-no-email>']='<cc-id-no-email>'
     ['<cc-id-no-reg-code>']='<cc-id-no-reg-code>'
     ['<cc-id-reg-ok>']='<cc-id-reg-ok>'
-    ['<netb-id>']='<netb-id>'
-    ['<netp-id>']='<netp-id>'
-    ['<netp-gw>']='<netp-gw>'
+    ['<netb-id>']="$net_bare"
+    ['<netp-id>']="$net_prov"
+    ['<netp-gw>']="$netp_gw"
     ['<os-image-name>']='<os-image-name>'
     ['<ssh-user>']='<ssh-user>'
     ['<first-login-ssh-key>']='<first-login-ssh-key>'
