@@ -1,12 +1,16 @@
 package cfgutils
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +23,43 @@ import (
 	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
 )
+
+// assertCloudConfigEqual decodes differing gzip+b64 contents before comparing the
+// full configs. Identical contents are left untouched to preserve existing fixtures.
+func assertCloudConfigEqual(t *testing.T, expected, observed map[string][]any) {
+	t.Helper()
+	for i, expectedItem := range expected["write_files"] {
+		if i >= len(observed["write_files"]) {
+			break
+		}
+		expectedFile, expectedOK := expectedItem.(map[string]any)
+		observedFile, observedOK := observed["write_files"][i].(map[string]any)
+		if !expectedOK || !observedOK || expectedFile["encoding"] != "gzip+b64" || observedFile["encoding"] != "gzip+b64" {
+			continue
+		}
+		expectedContent, expectedOK := expectedFile["content"].(string)
+		observedContent, observedOK := observedFile["content"].(string)
+		if !expectedOK || !observedOK || expectedContent == observedContent {
+			continue
+		}
+		expectedFile["content"] = decodeGzipBase64(t, expectedContent)
+		observedFile["content"] = decodeGzipBase64(t, observedContent)
+	}
+	assert.Equal(t, expected, observed)
+}
+
+// decodeGzipBase64 lets tests compare file content instead of gzip bytes, which can vary between Go versions.
+func decodeGzipBase64(t *testing.T, content string) string {
+	t.Helper()
+	compressed, err := base64.StdEncoding.DecodeString(content)
+	require.NoError(t, err)
+	reader, err := gzip.NewReader(bytes.NewReader(compressed))
+	require.NoError(t, err)
+	decoded, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	return string(decoded)
+}
 
 func TestIsInit_Fail(t *testing.T) {
 	manager := &StandardCfgManager{}
@@ -313,7 +354,7 @@ func TestExtendUserdata(t *testing.T) {
 					t.Fatalf("failed to unmarshal observed: %v", err)
 				}
 
-				assert.Equal(t, expected, observed)
+				assertCloudConfigEqual(t, expected, observed)
 				assert.Equal(t, tc.nrExpectedItemsRC, len(observed["runcmd"]))
 				assert.Equal(t, tc.nrExpectedItemsWF, len(observed["write_files"]))
 			}
@@ -735,7 +776,7 @@ func TestExtendUserdataWriteFiles(t *testing.T) {
 					t.Fatalf("failed to unmarshal observed: %v", err)
 				}
 
-				assert.Equal(t, expected, observed)
+				assertCloudConfigEqual(t, expected, observed)
 				assert.Equal(t, tc.nrExpectedItems, len(observed["write_files"]))
 			}
 
@@ -859,7 +900,7 @@ func TestImplantRKE2Config(t *testing.T) {
 					t.Fatalf("failed to unmarshal observed: %v", err)
 				}
 
-				assert.Equal(t, expected, observed)
+				assertCloudConfigEqual(t, expected, observed)
 			}
 
 		})
@@ -1033,7 +1074,7 @@ func TestInjectOSRegistration(t *testing.T) {
 					t.Fatalf("failed to unmarshal observed: %v", err)
 				}
 
-				assert.Equal(t, expected, observed)
+				assertCloudConfigEqual(t, expected, observed)
 			}
 
 		})
