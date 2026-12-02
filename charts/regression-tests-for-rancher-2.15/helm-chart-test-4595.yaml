@@ -1,5 +1,5 @@
 cluster:
-  name: t3838
+  name: t4595
   namespace: fleet-default
 
   cloudCredentialSecretName: cattle-global-data:<cc-id>
@@ -24,10 +24,10 @@ controlPlane:
   enabled: true
   quantity: 1
   # Set to true for a single-node cluster
-  workerRole: true
+  workerRole: false
 
 worker:
-  enabled: false
+  enabled: true
   quantity: 1
 
   autoscalingEnabled: false
@@ -36,7 +36,7 @@ worker:
 
 fsas:
   controlPlane:
-    networkBaremetalUuid: ""
+    networkBaremetalUuid: <netb-id>
     networkProvisionUuid: <netp-id>
     networkProvisionDefaultGw: <netp-gw>
     enableBaremetalBonding: "false"
@@ -51,19 +51,22 @@ fsas:
       <comp-cond-json>
 
     devicesSpecJson: >
-      <dev-spec-json-1-comp-nic-bare>
+      <dev-spec-json>
 
   worker:
-    networkBaremetalUuid: ""
-    networkProvisionUuid: ""
-    networkProvisionDefaultGw: ""
-    enableBaremetalBonding: ""
-    osImageName: ""
-    imageOsSshHostPubKey: ""
-    sshUser: ""
-    firstLoginSshKey: ""
+    networkBaremetalUuid: <netb-id>
+    networkProvisionUuid: <netp-id>
+    networkProvisionDefaultGw: <netp-gw>
+    enableBaremetalBonding: "false"
+    osImageName: <os-image-name>
+    imageOsSshHostPubKey: <image-ssh-pub-key>
+    sshUser: <ssh-user>
+    firstLoginSshKey: |-
+      <first-login-ssh-key>
     userdata:
 
     computeConditionsJson: >
+      <comp-cond-json>
 
     devicesSpecJson: >
+      <dev-spec-json>

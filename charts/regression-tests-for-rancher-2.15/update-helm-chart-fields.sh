@@ -3,15 +3,20 @@
 set -euo pipefail
 
 # variables for updating helm chart fields
+net_prov='<replace with provisioning subnet uuid>'
+netp_gw='<replace with provisioning gateway IP address>'
+net_bare='<replace with bare-metal subnet uuid>'
+net_3rd='<replace with composable subnet uuid>'
+
 declare -A pairs=(
     ['<cc-id>']='<cc-id>'
     ['<cc-id-ntp-url>']='<cc-id-ntp-url>'
     ['<cc-id-no-email>']='<cc-id-no-email>'
     ['<cc-id-no-reg-code>']='<cc-id-no-reg-code>'
     ['<cc-id-reg-ok>']='<cc-id-reg-ok>'
-    ['<netb-id>']='<netb-id>'
-    ['<netp-id>']='<netp-id>'
-    ['<netp-gw>']='<netp-gw>'
+    ['<netb-id>']="$net_bare"
+    ['<netp-id>']="$net_prov"
+    ['<netp-gw>']="$netp_gw"
     ['<os-image-name>']='<os-image-name>'
     ['<ssh-user>']='<ssh-user>'
     ['<first-login-ssh-key>']='<first-login-ssh-key>'
