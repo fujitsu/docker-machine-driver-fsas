@@ -3,10 +3,10 @@
 set -euo pipefail
 
 # variables for updating helm chart fields
-net_prov='123'
-netp_gw='10.1.2.3'
-net_bare='456'
-net_3rd='789'
+net_prov='<replace with provisioning subnet uuid>'
+netp_gw='<replace with provisioning gateway IP address>'
+net_bare='<replace with bare-metal subnet uuid>'
+net_3rd='<replace with composable subnet uuid>'
 
 declare -A pairs=(
     ['<cc-id>']='<cc-id>'
