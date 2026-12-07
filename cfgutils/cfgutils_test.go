@@ -1,8 +1,16 @@
 package cfgutils
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,8 +20,46 @@ import (
 	"github.com/fujitsu/docker-machine-driver-fsas/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
 )
+
+// assertCloudConfigEqual decodes differing gzip+b64 contents before comparing the
+// full configs. Identical contents are left untouched to preserve existing fixtures.
+func assertCloudConfigEqual(t *testing.T, expected, observed map[string][]any) {
+	t.Helper()
+	for i, expectedItem := range expected["write_files"] {
+		if i >= len(observed["write_files"]) {
+			break
+		}
+		expectedFile, expectedOK := expectedItem.(map[string]any)
+		observedFile, observedOK := observed["write_files"][i].(map[string]any)
+		if !expectedOK || !observedOK || expectedFile["encoding"] != "gzip+b64" || observedFile["encoding"] != "gzip+b64" {
+			continue
+		}
+		expectedContent, expectedOK := expectedFile["content"].(string)
+		observedContent, observedOK := observedFile["content"].(string)
+		if !expectedOK || !observedOK || expectedContent == observedContent {
+			continue
+		}
+		expectedFile["content"] = decodeGzipBase64(t, expectedContent)
+		observedFile["content"] = decodeGzipBase64(t, observedContent)
+	}
+	assert.Equal(t, expected, observed)
+}
+
+// decodeGzipBase64 lets tests compare file content instead of gzip bytes, which can vary between Go versions.
+func decodeGzipBase64(t *testing.T, content string) string {
+	t.Helper()
+	compressed, err := base64.StdEncoding.DecodeString(content)
+	require.NoError(t, err)
+	reader, err := gzip.NewReader(bytes.NewReader(compressed))
+	require.NoError(t, err)
+	decoded, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	return string(decoded)
+}
 
 func TestIsInit_Fail(t *testing.T) {
 	manager := &StandardCfgManager{}
@@ -308,7 +354,7 @@ func TestExtendUserdata(t *testing.T) {
 					t.Fatalf("failed to unmarshal observed: %v", err)
 				}
 
-				assert.Equal(t, expected, observed)
+				assertCloudConfigEqual(t, expected, observed)
 				assert.Equal(t, tc.nrExpectedItemsRC, len(observed["runcmd"]))
 				assert.Equal(t, tc.nrExpectedItemsWF, len(observed["write_files"]))
 			}
@@ -730,7 +776,7 @@ func TestExtendUserdataWriteFiles(t *testing.T) {
 					t.Fatalf("failed to unmarshal observed: %v", err)
 				}
 
-				assert.Equal(t, expected, observed)
+				assertCloudConfigEqual(t, expected, observed)
 				assert.Equal(t, tc.nrExpectedItems, len(observed["write_files"]))
 			}
 
@@ -854,7 +900,7 @@ func TestImplantRKE2Config(t *testing.T) {
 					t.Fatalf("failed to unmarshal observed: %v", err)
 				}
 
-				assert.Equal(t, expected, observed)
+				assertCloudConfigEqual(t, expected, observed)
 			}
 
 		})
@@ -918,12 +964,7 @@ func TestImplantSSHKey(t *testing.T) {
 
 			tempDir := t.TempDir()
 			sshPrivKeyPath := filepath.Join(tempDir, "id_rsa")
-			sshPubKeyPath, err := os.Create(filepath.Join(tempDir, "id_rsa.pub"))
-			sshPubKeyPath.Write([]byte(string("ssh-rsa AAAAB3NzaC1yc")))
-			defer func() {
-				err = os.Remove(fmt.Sprintf("%s.pub", sshPrivKeyPath))
-				require.NoError(t, err, "Failed to delete temp file with ssh public key")
-			}()
+			require.NoError(t, os.WriteFile(sshPrivKeyPath+".pub", []byte("ssh-rsa AAAAB3NzaC1yc"), 0600))
 
 			sc := NewStandardCfgManager("[]", userdataFile.Name())
 			err = sc.ImplantSSHKey(sshPrivKeyPath, sshUser)
@@ -1033,89 +1074,9 @@ func TestInjectOSRegistration(t *testing.T) {
 					t.Fatalf("failed to unmarshal observed: %v", err)
 				}
 
-				assert.Equal(t, expected, observed)
+				assertCloudConfigEqual(t, expected, observed)
 			}
 
-		})
-	}
-}
-
-func TestDisableSSHLogin(t *testing.T) {
-	testCases := []struct {
-		name            string
-		readFileContent []byte
-		expectedStr     string
-		expectedError   error
-	}{
-		{name: "case 1: add item to empty cloud-init file",
-			readFileContent: []byte(userdataSampleContentNoSections),
-			expectedStr:     expectedStrDisablePwdAuth,
-			expectedError:   nil,
-		},
-
-		{name: "case 2: add item when section 'runcmd' exists",
-			readFileContent: []byte(userdataSampleContent1rc),
-			expectedStr:     expectedStrDisablePwdAuth1rc,
-			expectedError:   nil,
-		},
-
-		{name: "case 3: section 'ssh_pwauth' does exist; should overwrite existing value",
-			readFileContent: []byte(sampleDisablePwdAuthExists),
-			expectedStr:     expectedStrDisablePwdAuth,
-			expectedError:   nil,
-		},
-
-		{name: "case 4: add item when sections 'runcmd' and 'write_files' exist",
-			readFileContent: []byte(sample1rc2wf),
-			expectedStr:     expectedDisablePwdAuth1rc2wf,
-			expectedError:   nil,
-		},
-	}
-
-	for _, tc := range testCases {
-		var expected, observed cloudInitFile
-		t.Run(tc.name, func(t *testing.T) {
-			tempFile, err := os.CreateTemp(t.TempDir(), "userdata.yaml")
-			require.NoError(t, err, "Failed to create temp file")
-			defer func() {
-				err := tempFile.Close()
-				require.NoError(t, err, "Failed to close temp file")
-				err = os.Remove(tempFile.Name())
-				require.NoError(t, err, "Failed to delete temp file")
-			}()
-
-			if _, err := tempFile.WriteString(string(tc.readFileContent)); err != nil {
-				require.NoError(t, err, "Failed to write to temp file")
-			}
-
-			sc := NewStandardCfgManager("[]", tempFile.Name())
-			err = sc.DisableSSHLogin()
-
-			if tc.expectedError != nil {
-				assert.ErrorIs(t, err, tc.expectedError,
-					fmt.Sprintf("expected: %v, but got: %v", tc.expectedError, err))
-			} else {
-
-				/* convert to YAML objects;
-				   Since YAML maps do not preserve ordering, comparing YAML as raw text will always fail.
-				   Thus compare YAML semantically and not textually.
-				*/
-				if err := yaml.Unmarshal([]byte(tc.expectedStr), &expected); err != nil {
-					t.Fatalf("failed to unmarshal expected: %v", err)
-				}
-
-				fileContent, err := os.ReadFile(tempFile.Name())
-				require.NoError(t, err, "Failed to read from temp file")
-				if err := yaml.Unmarshal(fileContent, &observed); err != nil {
-					t.Fatalf("failed to unmarshal observed: %v", err)
-				}
-
-				assert.Equal(t, expected, observed)
-
-				lines := strings.Split(string(fileContent), "\n")
-				assert.Contains(t, lines[1], "ssh_pwauth: false",
-					fmt.Sprintf("Expected annotation 'ssh_pwauth: false' not found in 1-st line"))
-			}
 		})
 	}
 }
@@ -1127,25 +1088,69 @@ func TestPrepareNetworkConfigSuccess(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotEmpty(t, networkConfigString)
 
-	var config models.NetworkConfig
+	var config models.NetworkSpec
 	err = yaml.Unmarshal([]byte(networkConfigString), &config)
 	assert.NoError(t, err)
 
+	assert.Contains(t, networkConfigString, "version:")
+	assert.NotContains(t, networkConfigString, "network:")
+
 	// Verify ethernets: 2 baremetal, 2 provisioning, 1 custom
-	assert.Len(t, config.Network.Ethernets, 5)
-	assert.Contains(t, config.Network.Ethernets, "bare0")
-	assert.Contains(t, config.Network.Ethernets, "bare1")
-	assert.Contains(t, config.Network.Ethernets, "prov2")
-	assert.Contains(t, config.Network.Ethernets, "prov3")
-	assert.Contains(t, config.Network.Ethernets, "custom4")
+	assert.Len(t, config.Ethernets, 5)
+	assert.Contains(t, config.Ethernets, "bare0")
+	assert.Contains(t, config.Ethernets, "bare1")
+	assert.Contains(t, config.Ethernets, "prov2")
+	assert.Contains(t, config.Ethernets, "prov3")
+	assert.Contains(t, config.Ethernets, "custom4")
 
 	// Verify bond created from onboard interfaces (idx 1 and 2)
-	assert.Len(t, config.Network.Bonds, 1)
-	bond := config.Network.Bonds["bond0"]
+	assert.Len(t, config.Bonds, 1)
+	bond := config.Bonds["bond0"]
 	assert.ElementsMatch(t, []string{"bare0", "bare1"}, bond.Interfaces)
 	assert.True(t, bond.DHCP4)
 	assert.Equal(t, models.BondModeActiveBackup, bond.Parameters.Mode)
 	assert.Equal(t, models.FailoverMacPolicyActive, bond.Parameters.FailoverMacPolicy)
+}
+
+func TestPrepareNetworkConfigNoRenderer(t *testing.T) {
+	manager := NewStandardCfgManager("[]", "")
+	lanports := []models.Lanport{
+		{SubnetUUID: "baremetal", MACAddress: "30:e2:71:00:01:43", LanportIdx: 1, NicType: models.NicTypeOnboard},
+		{SubnetUUID: "provisioning", MACAddress: "6c:92:cf:4f:59:a1", LanportIdx: 3, NicType: models.NicTypeOnboard},
+		{SubnetUUID: "baremetal", MACAddress: "6c:92:cf:4f:59:a0", LanportIdx: 2, NicType: models.NicTypeOnboard},
+	}
+
+	got, err := manager.PrepareNetworkConfig(lanports, map[string]string{
+		"baremetal": "baremetal", "provisioning": "provisioning",
+	})
+	require.NoError(t, err)
+
+	expected := `version: 2
+ethernets:
+  bare0:
+    match:
+      macaddress: 30:e2:71:00:01:43
+    dhcp4: true
+  bare2:
+    match:
+      macaddress: 6c:92:cf:4f:59:a0
+    dhcp4: true
+  prov1:
+    match:
+      macaddress: 6c:92:cf:4f:59:a1
+    dhcp4: true
+bonds:
+  bond0:
+    interfaces: [bare0, bare2]
+    dhcp4: true
+    parameters:
+      mode: active-backup
+      fail-over-mac-policy: active
+`
+	var expectedConfig, actualConfig map[string]interface{}
+	require.NoError(t, yaml.Unmarshal([]byte(expected), &expectedConfig))
+	require.NoError(t, yaml.Unmarshal([]byte(got), &actualConfig))
+	assert.Equal(t, expectedConfig, actualConfig)
 }
 
 func TestPrepareNetworkConfigEmptyLanports(t *testing.T) {
@@ -1181,11 +1186,11 @@ func TestPrepareNetworkConfigAllComposableNoBond(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotEmpty(t, networkConfigString)
 
-	var config models.NetworkConfig
+	var config models.NetworkSpec
 	err = yaml.Unmarshal([]byte(networkConfigString), &config)
 	assert.NoError(t, err)
-	assert.Empty(t, config.Network.Bonds, "No bond should be created for composable-only lanports")
-	assert.Len(t, config.Network.Ethernets, 2)
+	assert.Empty(t, config.Bonds, "No bond should be created for composable-only lanports")
+	assert.Len(t, config.Ethernets, 2)
 }
 
 func TestPrepareNetworkConfigSingleOnboardNoBond(t *testing.T) {
@@ -1211,11 +1216,11 @@ func TestPrepareNetworkConfigSingleOnboardNoBond(t *testing.T) {
 	networkConfigString, err := manager.PrepareNetworkConfig(lanports, models.ExpectedSubnets)
 	assert.NoError(t, err)
 
-	var config models.NetworkConfig
+	var config models.NetworkSpec
 	err = yaml.Unmarshal([]byte(networkConfigString), &config)
 	assert.NoError(t, err)
-	assert.Empty(t, config.Network.Bonds, "Bond requires at least 2 onboard interfaces")
-	assert.Len(t, config.Network.Ethernets, 2)
+	assert.Empty(t, config.Bonds, "Bond requires at least 2 onboard interfaces")
+	assert.Len(t, config.Ethernets, 2)
 }
 
 func TestPrepareNetworkConfigCustomSubnetNaming(t *testing.T) {
@@ -1235,10 +1240,10 @@ func TestPrepareNetworkConfigCustomSubnetNaming(t *testing.T) {
 	networkConfigString, err := manager.PrepareNetworkConfig(lanports, models.ExpectedSubnets)
 	assert.NoError(t, err)
 
-	var config models.NetworkConfig
+	var config models.NetworkSpec
 	err = yaml.Unmarshal([]byte(networkConfigString), &config)
 	assert.NoError(t, err)
-	_, hasCustom := config.Network.Ethernets["custom0"]
+	_, hasCustom := config.Ethernets["custom0"]
 	assert.True(t, hasCustom, "Unknown subnet should produce 'custom' prefix")
 }
 
@@ -1274,4 +1279,92 @@ func TestPrepareNetworkConfigMissingSubnetKeys(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.expectedErrorStr)
 		})
 	}
+}
+
+func TestRemoveFirstSSHLogin(t *testing.T) {
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	require.NoError(t, err)
+
+	privateKeyPath := filepath.Join(t.TempDir(), "id_ed25519")
+	require.NoError(t, os.WriteFile(privateKeyPath, pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: privateKeyBytes,
+	}), 0600))
+
+	userDataPath := filepath.Join(t.TempDir(), "user-data")
+	require.NoError(t, os.WriteFile(userDataPath, nil, 0600))
+
+	manager := NewStandardCfgManager("[]", userDataPath)
+	require.NoError(t, manager.RemoveFirstSSHLogin(privateKeyPath))
+
+	sshPublicKey, err := ssh.NewPublicKey(publicKey)
+	require.NoError(t, err)
+	expectedPublicKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPublicKey)))
+	expectedCommand := fmt.Sprintf(
+		`sed -i "\|^%s.*|d" /home/rancher/.ssh/authorized_keys`,
+		expectedPublicKey,
+	)
+
+	userData, err := os.ReadFile(userDataPath)
+	require.NoError(t, err)
+	var observed map[string][]string
+	require.NoError(t, yaml.Unmarshal(userData, &observed))
+	assert.Equal(t, []string{expectedCommand}, observed["runcmd"])
+}
+
+func TestRemoveFirstSSHLogin_PrivateKeyError(t *testing.T) {
+	testCases := []struct {
+		name        string
+		keyContents []byte
+		keyExists   bool
+		errorText   string
+	}{
+		{
+			name:      "private key does not exist",
+			keyExists: false,
+			errorText: "read private key:",
+		},
+		{
+			name:        "private key is invalid",
+			keyContents: []byte("not a private key"),
+			keyExists:   true,
+			errorText:   "parse private key:",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			privateKeyPath := filepath.Join(t.TempDir(), "id_ed25519")
+			if tc.keyExists {
+				require.NoError(t, os.WriteFile(privateKeyPath, tc.keyContents, 0600))
+			}
+
+			manager := NewStandardCfgManager("[]", filepath.Join(t.TempDir(), "user-data"))
+			err := manager.RemoveFirstSSHLogin(privateKeyPath)
+			require.Error(t, err)
+			assert.ErrorContains(t, err, tc.errorText)
+		})
+	}
+}
+
+func TestRemoveFirstSSHLogin_ExtendUserdataError(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	require.NoError(t, err)
+
+	privateKeyPath := filepath.Join(t.TempDir(), "id_ed25519")
+	require.NoError(t, os.WriteFile(privateKeyPath, pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: privateKeyBytes,
+	}), 0600))
+
+	manager := NewStandardCfgManager("[]", filepath.Join(t.TempDir(), "missing", "user-data"))
+	err = manager.RemoveFirstSSHLogin(privateKeyPath)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 }

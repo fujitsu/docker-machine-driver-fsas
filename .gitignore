@@ -3,3 +3,5 @@ docker-machine-driver-fsas
 .idea/
 .vscode/
 .zed/
+.github/copilot-instructions.md
+.github/skills/
