@@ -50,7 +50,7 @@ func NewCustomHandler(writer io.Writer, opts *slog.HandlerOptions) slog.Handler 
 
 // Handle writes log records in the desired format
 func (h *CustomHandler) Handle(ctx context.Context, r slog.Record) error {
-	timestamp := r.Time.Format("2006-01-02T15:04:05.000Z07:00")
+	timestamp := r.Time.UTC().Format("2006-01-02 15:04:05 MST")
 	level := r.Level.String()
 	message := CensorTextWithRegex(r.Message)
 
