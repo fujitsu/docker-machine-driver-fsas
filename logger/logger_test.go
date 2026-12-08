@@ -167,7 +167,7 @@ func Test_verifyLogFormat(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 
-			timestamp := time.Now().UTC().Format("2006-01-02 15:04:05 MST")
+			timestamp := time.Now().UTC().Format("2006-01-02 15:04:05.000 MST")
 			expectedMessagePart1 := fmt.Sprintf("logger_test.go:42; %s", timestamp)
 
 			output := captureLogOutput(tc.logLevel, tc.message, tc.attributes...)
