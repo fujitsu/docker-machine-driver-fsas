@@ -1,7 +1,7 @@
 module github.com/fujitsu/docker-machine-driver-fsas
 
 require (
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/pkg/sftp v1.13.11
 	github.com/rancher/machine v0.15.0-rancher146
 	github.com/stretchr/testify v1.12.1
