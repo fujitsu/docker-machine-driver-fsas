@@ -5,7 +5,7 @@ require (
 	github.com/pkg/sftp v1.13.13
 	github.com/rancher/machine v0.15.0-rancher146
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
