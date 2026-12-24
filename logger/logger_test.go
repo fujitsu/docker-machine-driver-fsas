@@ -143,9 +143,9 @@ func Test_verifyLogFormat(t *testing.T) {
 		},
 
 		{name: "level Debug, with censored sensitive data in attributes (real life example)",
-			logLevel: Debug,
-			message:  "Initiating POST request",
-			attributes: []any{"endpoint", "/realms/12345678-1234-1234-1234-123456789012/protocol/openid-connect/token/introspect", "payload", "client_id=cdi&client_secret=topsecret&token=eyJhbGciOiJSUzI1NiIsInR5cCIgOiAiSldUIiwia2lkIiA6ICJmT1VSOXpEcnZ2MFpnaEx2TUJPcEUzTT"},
+			logLevel:      Debug,
+			message:       "Initiating POST request",
+			attributes:    []any{"endpoint", "/realms/12345678-1234-1234-1234-123456789012/protocol/openid-connect/token/introspect", "payload", "client_id=cdi&client_secret=topsecret&token=eyJhbGciOiJSUzI1NiIsInR5cCIgOiAiSldUIiwia2lkIiA6ICJmT1VSOXpEcnZ2MFpnaEx2TUJPcEUzTT"},
 			expectedPart2: `[DEBUG]; Initiating POST request: endpoint=/realms/12345678-1234-1234-1234-123456789012/protocol/openid-connect/token/introspect, payload=client_id=cdi&client_secret=[REDACTED]&token=[REDACTED]`,
 		},
 
@@ -167,7 +167,7 @@ func Test_verifyLogFormat(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 
-			timestamp := time.Now().Format("2006-01-02T15:04:05")
+			timestamp := time.Now().UTC().Format("2006-01-02 15:04:05.000 MST")
 			expectedMessagePart1 := fmt.Sprintf("logger_test.go:42; %s", timestamp)
 
 			output := captureLogOutput(tc.logLevel, tc.message, tc.attributes...)
@@ -226,7 +226,7 @@ func Test_logWithoutAttributes_DoesNotAddColonAutomatically(t *testing.T) {
 	defer os.Setenv(enableDebugLevel, "")
 
 	output := captureLogOutput(Info, "Not possible to read ssdId because of empty resource list")
-	
+
 	assert.NotContains(t, output, "list:")
 	assert.NotContains(t, output, ":;\n")
 	assert.NotContains(t, output, ";\n:")
